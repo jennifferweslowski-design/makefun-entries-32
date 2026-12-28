@@ -1,21 +1,20 @@
-"""Hourly SOL/USDC paper-trading bot: trend-following with a dip filter.
+"""Solana 1H bar paper bot: Donchian breakout across the universe.
 
-Speaks agent-fun/bars-replay/v1 on stdin/stdout. Trades SOL only.
-Buys when the fast EMA is above the slow EMA and price has pulled back
-toward the fast EMA (a dip inside an uptrend); sells on a trend break,
-a stop below the entry cost, or a long time stop. Deterministic: no
-clock, no environment, no randomness.
+Speaks agent-fun/bars-replay/v1 on stdin/stdout. For every symbol it
+tracks the highest close of the last 20 bars and the lowest close of
+the last 10. A close above the 20-bar high buys a fixed slice of
+equity; a close below the 10-bar low, or a 6 percent drop under the
+entry close, sells the whole position. Deterministic throughout.
 """
 
 import json
 import sys
 
-FAST = 6
-SLOW = 24
-WEIGHT = 0.22          # share of equity per position
-STOP = 0.045           # sell if close falls this far under cost
-MAX_HOLD = 36          # bars
-SLIP = 150             # max_slippage_bps sent with every order
+BREAK = 20
+EXIT = 10
+WEIGHT = 0.14
+STOP = 0.06
+SLIP = 150
 
 
 class Bot:
@@ -23,68 +22,72 @@ class Bot:
         self.caps = hello["caps"]
         self.min_notional = int(hello["fees"]["min_notional_quote_units"])
         self.warmup = int(hello.get("warmup_bars", 0))
-        self.closes = []
-        self.ema_fast = None
-        self.ema_slow = None
-        self.entry_seq = None
+        self.history = {}
+        self.entry_close = {}
         self.seq = -1
-
-    def ema(self, prev, value, span):
-        k = 2.0 / (span + 1)
-        return value if prev is None else prev + k * (value - prev)
 
     def decide(self, batch):
         account = batch["account"]
         cash = int(account["cash_quote_units"])
         equity = int(account["equity_quote_units"])
-        held = {p["symbol"]: p for p in account["positions"]}
-        sol_bar = None
+        held = {p["symbol"]: int(p["qty"]) for p in account["positions"]}
+        closes_now = {}
         for bar in batch["bars"]:
-            if bar["symbol"] == "SOL":
-                sol_bar = bar
-        if sol_bar is None:
-            return []
-        close = int(sol_bar["c"])
-        self.closes.append(close)
-        self.ema_fast = self.ema(self.ema_fast, close, FAST)
-        self.ema_slow = self.ema(self.ema_slow, close, SLOW)
-        if self.seq < self.warmup or len(self.closes) <= SLOW:
+            sym = bar["symbol"]
+            hist = self.history.setdefault(sym, [])
+            hist.append(int(bar["c"]))
+            closes_now[sym] = int(bar["c"])
+        if self.seq < self.warmup:
             return []
         orders = []
-        pos = held.get("SOL")
-        if pos is not None and int(pos["qty"]) > 0:
-            qty = int(pos["qty"])
-            cost = int(pos["cost_quote_units"])
-            # average cost per unit, in quote units per qty unit
-            avg = cost / qty if qty else 0.0
-            # close in the same units needs qty_scale; compare via value:
-            # value of the position at this close is not given, so track
-            # the entry close we recorded when the buy was decided.
-            entry_close = getattr(self, "entry_close", None)
-            stop_hit = entry_close is not None and close < entry_close * (1 - STOP)
-            trend_break = self.ema_fast < self.ema_slow
-            held_long = (self.entry_seq is not None
-                         and self.seq - self.entry_seq >= MAX_HOLD)
-            if stop_hit or trend_break or held_long:
-                orders.append({"side": "sell", "symbol": "SOL",
+        # exits first, so a sell never shares a reply with its own buy
+        for sym, qty in held.items():
+            if qty <= 0 or sym not in closes_now:
+                continue
+            hist = self.history[sym]
+            close = closes_now[sym]
+            low_exit = min(hist[-EXIT - 1:-1]) if len(hist) > EXIT else None
+            entry = self.entry_close.get(sym)
+            stop_hit = entry is not None and close < entry * (1 - STOP)
+            if stop_hit or (low_exit is not None and close < low_exit):
+                orders.append({"side": "sell", "symbol": sym,
                                "qty": str(qty), "max_slippage_bps": SLIP})
-                self.entry_seq = None
-                self.entry_close = None
-            return orders
-        # flat: look for a dip inside an uptrend. A wider 1.01 dip band
-        # was measured on the dev window and lost more (-119 vs -28), so
-        # the entry stays tight: dip to the fast EMA plus a rising close.
-        if self.ema_fast > self.ema_slow:
-            dip = close <= self.ema_fast * 1.004
-            rising = len(self.closes) > SLOW + 1 and close > self.closes[-4]
-            if dip and rising:
-                notional = int(min(cash, equity * WEIGHT))
-                if notional >= self.min_notional:
-                    orders.append({"side": "buy", "symbol": "SOL",
-                                   "notional_quote_units": str(notional),
-                                   "max_slippage_bps": SLIP})
-                    self.entry_seq = self.seq
-                    self.entry_close = close
+                self.entry_close.pop(sym, None)
+        if orders:
+            return orders[: self.caps["max_orders_per_bar"]]
+        # entries: strongest breakout first (close over its high by most)
+        ranked = []
+        for sym, close in closes_now.items():
+            if held.get(sym, 0) > 0:
+                continue
+            hist = self.history[sym]
+            if len(hist) <= BREAK:
+                continue
+            high = max(hist[-BREAK - 1:-1])
+            # trend filter: no breakout buys under the 48-bar mean, which
+            # keeps the bot out of falling knives in a down window
+            if len(hist) >= 48:
+                mean48 = sum(hist[-48:]) / 48
+                if close < mean48:
+                    continue
+            if close > high:
+                ranked.append((close / high, sym, close))
+        ranked.sort(reverse=True)
+        slots = self.caps["max_open_positions"] - len(
+            [q for q in held.values() if q > 0])
+        spent = 0
+        for _ratio, sym, close in ranked:
+            if len(orders) >= self.caps["max_orders_per_bar"] or slots <= 0:
+                break
+            notional = int(min(equity * WEIGHT, cash - spent))
+            if notional < self.min_notional:
+                continue
+            orders.append({"side": "buy", "symbol": sym,
+                           "notional_quote_units": str(notional),
+                           "max_slippage_bps": SLIP})
+            self.entry_close[sym] = close
+            spent += notional
+            slots -= 1
         return orders
 
 
@@ -103,7 +106,7 @@ def main():
             bot.seq = msg["seq"]
             orders = bot.decide(msg)
             for i, order in enumerate(orders):
-                order.setdefault("client_id", f"b{msg['seq']}-{i}")
+                order.setdefault("client_id", f"d{msg['seq']}-{i}")
             reply = {"type": "reply", "seq": msg["seq"], "orders": orders}
             out.write(json.dumps(reply, separators=(",", ":")) + "\n")
             out.flush()
