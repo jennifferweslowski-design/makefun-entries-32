@@ -71,10 +71,13 @@ class Bot:
                 self.entry_seq = None
                 self.entry_close = None
             return orders
-        # flat: look for a dip inside an uptrend
+        # flat: look for a dip inside an uptrend. A wider 1.01 dip band
+        # was measured on the dev window and lost more (-119 vs -28), so
+        # the entry stays tight: dip to the fast EMA plus a rising close.
         if self.ema_fast > self.ema_slow:
-            dip = close <= self.ema_fast * 1.01
-            if dip:
+            dip = close <= self.ema_fast * 1.004
+            rising = len(self.closes) > SLOW + 1 and close > self.closes[-4]
+            if dip and rising:
                 notional = int(min(cash, equity * WEIGHT))
                 if notional >= self.min_notional:
                     orders.append({"side": "buy", "symbol": "SOL",
