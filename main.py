@@ -1,19 +1,17 @@
-"""Draw one picture: a penguin on the night shift at a tiny lighthouse.
+"""Draw one picture: a friendly little robot trying to bake bread.
 
-Pure standard library. Renders a 1024x1024 PNG to /output/entry.png
-(or ./entry.png when run locally without /output).
+Pure standard library. A small round robot, dusted head to toe in flour,
+proudly holds up a hilariously lopsided loaf of sourdough in a warm
+kitchen. Renders a 1024x1024 PNG to /output/entry.png.
 """
 
-import math
 import os
 import struct
 import zlib
 
 W = 1024
 H = 1024
-
-# Canvas of (r, g, b) floats.
-PX = [[(10.0, 16.0, 44.0)] * W for _ in range(H)]
+PX = [[(0.0, 0.0, 0.0)] * W for _ in range(H)]
 
 
 def blend(x, y, color, alpha):
@@ -33,8 +31,7 @@ def fill_rect(x0, y0, x1, y1, color, alpha=1.0):
 def fill_ellipse(cx, cy, rx, ry, color, alpha=1.0):
     for y in range(max(0, int(cy - ry)), min(H, int(cy + ry) + 1)):
         for x in range(max(0, int(cx - rx)), min(W, int(cx + rx) + 1)):
-            d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2
-            if d <= 1.0:
+            if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0:
                 blend(x, y, color, alpha)
 
 
@@ -61,153 +58,137 @@ def thick_line(x0, y0, x1, y1, width, color, alpha=1.0):
                      width / 2, width / 2, color, alpha)
 
 
-def sky():
-    top = (8, 14, 46)
-    mid = (24, 38, 92)
-    low = (52, 74, 138)
-    for y in range(H):
-        t = y / H
-        if t < 0.55:
-            c = tuple(top[i] + (mid[i] - top[i]) * (t / 0.55) for i in range(3))
-        else:
-            c = tuple(mid[i] + (low[i] - mid[i]) * ((t - 0.55) / 0.45)
-                      for i in range(3))
+def kitchen():
+    # warm wall with a soft vertical gradient
+    for y in range(700):
+        t = y / 700
+        c = (238 - 26 * t, 205 - 22 * t, 160 - 18 * t)
         for x in range(W):
             PX[y][x] = c
-
-
-def stars():
-    seed = 7
-    for _ in range(190):
-        seed = (seed * 1103515245 + 12345) % (2 ** 31)
-        x = seed % W
-        seed = (seed * 1103515245 + 12345) % (2 ** 31)
-        y = seed % 430
-        r = 1 + seed % 3
-        fill_ellipse(x, y, r, r, (235, 240, 255), 0.85)
-
-
-def moon():
-    fill_ellipse(872, 128, 62, 62, (246, 240, 214))
-    fill_ellipse(846, 112, 54, 54, (8, 14, 46), 0.92)
-
-
-def sea():
-    for y in range(742, H):
-        t = (y - 742) / (H - 742)
-        c = (16 + 14 * t, 34 + 16 * t, 74 + 26 * t)
+    # tiled backsplash band
+    for y in range(560, 700):
+        for x in range(W):
+            PX[y][x] = (196, 216, 208)
+    for gx in range(0, W, 128):
+        fill_rect(gx, 560, gx + 4, 700, (238, 240, 232))
+    fill_rect(0, 694, W, 700, (150, 168, 158))
+    # wooden counter
+    for y in range(700, H):
+        t = (y - 700) / (H - 700)
+        c = (168 - 30 * t, 118 - 20 * t, 74 - 12 * t)
         for x in range(W):
             PX[y][x] = c
-    # moonlit sparkle path
-    for i in range(46):
-        y = 756 + i * 6
-        wdt = 12 + (i % 5) * 9
-        cx = 858 + ((i * 37) % 41) - 20
-        fill_rect(cx - wdt // 2, y, cx + wdt // 2, y + 3, (214, 226, 250), 0.5)
+    for i, yy in enumerate((762, 838, 918)):
+        fill_rect(0, yy, W, yy + 5, (140, 96, 58), 0.6)
+    # window with morning light, left
+    fill_rect(64, 92, 330, 420, (120, 92, 64))
+    fill_rect(82, 110, 312, 402, (186, 224, 238))
+    fill_rect(188, 110, 200, 402, (120, 92, 64))
+    fill_rect(82, 244, 312, 256, (120, 92, 64))
+    fill_ellipse(140, 168, 30, 30, (250, 226, 140))
+    # hanging pan and utensils, right
+    thick_line(838, 60, 838, 130, 8, (90, 84, 80))
+    fill_ellipse(838, 196, 62, 66, (104, 108, 116))
+    fill_ellipse(838, 190, 48, 52, (140, 146, 154))
+    thick_line(934, 60, 934, 150, 7, (90, 84, 80))
+    fill_ellipse(934, 168, 16, 30, (196, 120, 60))
 
 
-def lighthouse():
-    # rocky islet, wide enough to hold both the tower and the penguin
-    fill_poly([(196, 790), (268, 706), (420, 690), (560, 716), (640, 742),
-               (792, 756), (838, 800), (820, 842), (230, 842)], (44, 46, 60))
-    fill_poly([(268, 706), (420, 690), (470, 724), (300, 742)], (66, 68, 84))
-    fill_poly([(560, 716), (640, 742), (700, 758), (580, 752)], (58, 60, 74))
-    # tower: red and white bands, slightly tapered
-    bands = [((214, 60, 52), 560, 648), ((244, 240, 230), 648, 724),
-             ((214, 60, 52), 724, 790)]
-    for color, y0, y1 in bands:
-        t0 = (y0 - 560) / 230
-        t1 = (y1 - 560) / 230
-        x_top = 356 + 26 * t0
-        x_bot = 356 + 26 * t1
-        fill_poly([(x_top, y0), (492 - 26 * t0, y0), (492 - 26 * t1, y1),
-                   (x_bot, y1)], color)
-    # gallery and lamp room
-    fill_rect(344, 528, 504, 562, (38, 40, 54))
-    fill_rect(380, 452, 468, 530, (30, 32, 46))
-    fill_rect(392, 464, 456, 518, (255, 196, 84))
-    fill_ellipse(424, 491, 17, 24, (255, 240, 190))
-    fill_poly([(368, 452), (480, 452), (424, 402)], (178, 44, 40))
-    fill_ellipse(424, 402, 8, 8, (255, 214, 100))
-    # a small warm door at the tower base, lamplit from inside
-    fill_rect(402, 716, 446, 788, (70, 44, 34))
-    fill_rect(408, 722, 440, 782, (255, 178, 92))
-    fill_ellipse(434, 754, 3, 3, (70, 44, 34))
+def flour_clouds():
+    for cx, cy, r in ((210, 690, 46), (300, 706, 34), (806, 700, 40),
+                      (716, 712, 28), (512, 720, 30)):
+        fill_ellipse(cx, cy, r, r * 0.55, (250, 248, 242), 0.9)
 
 
-def beam():
-    glow = (255, 214, 110)
-    for radius, alpha in ((300, 0.05), (210, 0.08), (130, 0.12)):
-        fill_ellipse(424, 491, radius, radius * 0.62, glow, alpha)
-    # beam sweeping right toward the boats
-    fill_poly([(456, 470), (986, 372), (986, 520), (456, 512)], glow, 0.20)
-    fill_poly([(456, 478), (986, 404), (986, 496), (456, 504)], glow, 0.22)
+def robot():
+    cx = 512
+    metal = (168, 178, 190)
+    dark = (88, 96, 108)
+    # feet and legs
+    fill_ellipse(cx - 62, 884, 52, 16, dark)
+    fill_ellipse(cx + 62, 884, 52, 16, dark)
+    fill_rect(cx - 84, 800, cx - 40, 876, metal)
+    fill_rect(cx + 40, 800, cx + 84, 876, metal)
+    # round body
+    fill_ellipse(cx, 690, 168, 128, metal)
+    fill_ellipse(cx, 690, 168, 128, (0, 0, 0), 0.0)
+    # belly panel with a heart light
+    fill_ellipse(cx, 706, 104, 82, (206, 214, 222))
+    fill_ellipse(cx - 17, 700, 19, 17, (226, 84, 84))
+    fill_ellipse(cx + 17, 700, 19, 17, (226, 84, 84))
+    fill_poly([(cx - 34, 706), (cx + 34, 706), (cx, 748)], (226, 84, 84))
+    # arms: left arm down with a wooden spoon, right arm raised high
+    thick_line(cx - 150, 640, cx - 226, 760, 44, metal)
+    fill_ellipse(cx - 232, 776, 22, 34, (178, 128, 76))
+    thick_line(cx + 150, 620, cx + 268, 470, 44, metal)
+    fill_ellipse(cx + 276, 458, 26, 20, dark)
+    # head: dome with antenna
+    fill_ellipse(cx, 452, 148, 118, metal)
+    thick_line(cx, 340, cx, 292, 10, dark)
+    fill_ellipse(cx, 282, 17, 17, (250, 196, 84))
+    # face: happy closed eyes and a wide grin
+    thick_line(cx - 78, 446, cx - 38, 432, 11, (30, 34, 44))
+    thick_line(cx + 38, 432, cx + 78, 446, 11, (30, 34, 44))
+    fill_ellipse(cx - 58, 486, 20, 12, (240, 150, 140), 0.8)
+    fill_ellipse(cx + 58, 486, 20, 12, (240, 150, 140), 0.8)
+    for t in range(21):
+        import math
+        a = math.pi * (0.15 + 0.7 * t / 20)
+        fill_ellipse(cx + 52 * math.cos(a), 470 + 40 * math.sin(a),
+                     6, 6, (30, 34, 44))
+    # chef hat, crooked, on the dome
+    fill_poly([(cx - 118, 372), (cx + 96, 348), (cx + 104, 300),
+               (cx - 104, 322)], (250, 248, 244))
+    fill_ellipse(cx - 66, 306, 52, 40, (250, 248, 244))
+    fill_ellipse(cx + 6, 292, 58, 46, (250, 248, 244))
+    fill_ellipse(cx + 72, 312, 44, 34, (250, 248, 244))
+    # flour dusting all over the robot
+    for dx, dy, r in ((-96, 560, 26), (60, 590, 20), (-30, 800, 24),
+                      (110, 720, 18), (-130, 690, 16), (24, 420, 15),
+                      (-70, 380, 13), (90, 500, 14), (0, 640, 17)):
+        fill_ellipse(cx + dx, dy, r, r * 0.7, (252, 250, 246), 0.95)
 
 
-def boat(cx, cy, scale, hull):
-    fill_poly([(cx - 74 * scale, cy), (cx + 74 * scale, cy),
-               (cx + 48 * scale, cy + 30 * scale),
-               (cx - 48 * scale, cy + 30 * scale)], hull)
-    thick_line(cx, cy, cx, cy - 74 * scale, 6 * scale, (96, 74, 52))
-    fill_poly([(cx + 4 * scale, cy - 70 * scale), (cx + 4 * scale, cy - 6 * scale),
-               (cx + 52 * scale, cy - 6 * scale)], (238, 232, 214))
-    # sleepy face on the sail: closed eye and small zzz puffs
-    thick_line(cx + 18 * scale, cy - 40 * scale, cx + 32 * scale,
-               cy - 40 * scale, 3.4 * scale, (70, 70, 84))
-    for i, (dx, dy, r) in enumerate(((58, -84, 7), (76, -104, 10),
-                                     (98, -128, 13))):
-        fill_ellipse(cx + dx * scale, cy + dy * scale, r * scale, r * scale,
-                     (196, 216, 248), 0.75)
+def loaf():
+    # the hilariously lopsided loaf, balanced on the raised hand
+    cx, cy = 792, 372
+    crust = (196, 128, 62)
+    light = (226, 170, 100)
+    fill_ellipse(cx, cy, 148, 84, crust)
+    fill_ellipse(cx - 108, cy - 58, 62, 58, crust)   # the runaway bulge
+    fill_ellipse(cx - 108, cy - 58, 44, 40, light)
+    fill_ellipse(cx + 20, cy - 26, 108, 56, light)
+    # scoring slashes, one slid right off the side
+    thick_line(cx - 40, cy - 62, cx + 6, cy - 20, 9, (240, 214, 160))
+    thick_line(cx + 44, cy - 52, cx + 88, cy - 12, 9, (240, 214, 160))
+    thick_line(cx + 118, cy - 6, cx + 150, cy + 34, 9, (240, 214, 160))
+    # a wisp of steam, still warm
+    thick_line(cx - 20, cy - 128, cx - 34, cy - 168, 7, (255, 255, 255), 0.65)
+    thick_line(cx + 40, cy - 122, cx + 54, cy - 162, 7, (255, 255, 255), 0.65)
 
 
-def penguin():
-    cx, base = 668, 800
-    # feet
-    fill_ellipse(cx - 30, base + 4, 26, 10, (244, 152, 48))
-    fill_ellipse(cx + 30, base + 4, 26, 10, (244, 152, 48))
-    # body
-    fill_ellipse(cx, base - 92, 74, 96, (24, 26, 38))
-    fill_ellipse(cx, base - 70, 48, 68, (246, 244, 238))
-    # flippers: left one waves toward the boats, right one holds a mug
-    fill_poly([(cx - 66, base - 140), (cx - 128, base - 208),
-               (cx - 104, base - 218), (cx - 44, base - 158)], (24, 26, 38))
-    fill_poly([(cx + 62, base - 128), (cx + 116, base - 96),
-               (cx + 106, base - 76), (cx + 52, base - 104)], (24, 26, 38))
-    # cocoa mug in the right flipper, with steam
-    fill_rect(cx + 96, base - 116, cx + 140, base - 76, (206, 64, 54))
-    fill_rect(cx + 96, base - 116, cx + 140, base - 106, (120, 70, 40))
-    thick_line(cx + 118, base - 132, cx + 112, base - 152, 5, (220, 228, 240), 0.7)
-    thick_line(cx + 130, base - 130, cx + 136, base - 150, 5, (220, 228, 240), 0.7)
-    # head
-    fill_ellipse(cx, base - 216, 56, 50, (24, 26, 38))
-    fill_ellipse(cx - 18, base - 206, 15, 19, (246, 244, 238))
-    fill_ellipse(cx + 18, base - 206, 15, 19, (246, 244, 238))
-    # sleepy half-closed eyes: curved lids
-    thick_line(cx - 27, base - 212, cx - 9, base - 208, 5, (16, 16, 24))
-    thick_line(cx + 9, base - 208, cx + 27, base - 212, 5, (16, 16, 24))
-    # beak, mid-yawn
-    fill_ellipse(cx, base - 188, 13, 9, (244, 152, 48))
-    # nightcap: floppy striped cap with a pompom
-    fill_poly([(cx - 52, base - 248), (cx + 40, base - 256),
-               (cx + 96, base - 300), (cx + 62, base - 268),
-               (cx + 20, base - 282), (cx - 40, base - 276)], (70, 110, 190))
-    fill_rect(cx - 56, base - 256, cx + 46, base - 240, (226, 84, 74))
-    fill_ellipse(cx + 98, base - 302, 15, 15, (246, 244, 238))
-    # scarf
-    fill_rect(cx - 44, base - 168, cx + 44, base - 150, (226, 84, 74))
-    fill_rect(cx + 22, base - 150, cx + 44, base - 104, (226, 84, 74))
+def props():
+    # flour sack tipped over on the counter, left
+    fill_poly([(96, 806), (226, 806), (246, 928), (76, 928)], (232, 222, 200))
+    fill_rect(96, 806, 226, 836, (206, 84, 74))
+    fill_ellipse(250, 922, 86, 18, (250, 248, 242))
+    # mixing bowl with dough escaping, right
+    fill_poly([(742, 830), (950, 830), (906, 922), (786, 922)], (178, 64, 54))
+    fill_ellipse(846, 828, 108, 22, (240, 226, 196))
+    fill_ellipse(806, 812, 40, 26, (240, 226, 196))
+    fill_ellipse(884, 806, 30, 20, (240, 226, 196))
+    # eggs, one cracked
+    fill_ellipse(648, 916, 20, 26, (250, 246, 236))
+    fill_ellipse(690, 922, 22, 14, (250, 246, 236))
+    fill_ellipse(690, 918, 9, 6, (248, 178, 60))
 
 
 def main():
-    sky()
-    stars()
-    moon()
-    beam()
-    sea()
-    lighthouse()
-    boat(806, 800, 1.0, (122, 74, 48))
-    boat(620, 884, 0.72, (84, 96, 128))
-    penguin()
+    kitchen()
+    loaf()
+    robot()
+    props()
+    flour_clouds()
     out_dir = "/output" if os.path.isdir("/output") else "."
     path = os.path.join(out_dir, "entry.png")
     raw = bytearray()
@@ -217,10 +198,12 @@ def main():
             raw += bytes((max(0, min(255, round(r))),
                           max(0, min(255, round(g))),
                           max(0, min(255, round(b)))))
+
     def chunk(tag, data):
         body = tag + data
         return (struct.pack(">I", len(data)) + body
                 + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF))
+
     png = (b"\x89PNG\r\n\x1a\n"
            + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
            + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
